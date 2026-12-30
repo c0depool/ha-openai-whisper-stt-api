@@ -35,6 +35,7 @@ from homeassistant.helpers.template import Template, TemplateError, is_template_
 from .const import (
     CONF_BASE_URL,
     CONF_FILE_FIELD,
+    CONF_LANGUAGE,
     CONF_PROMPT,
     CONF_PROVIDER_TYPE,
     CONF_STREAMING,
@@ -43,10 +44,14 @@ from .const import (
     CONFIG_VERSION,
     DEFAULT_CUSTOM_MODEL,
     DEFAULT_CUSTOM_NAME,
+    DEFAULT_LANGUAGE,
     DEFAULT_PROMPT,
     DEFAULT_STREAMING,
     DEFAULT_TEMPERATURE,
     DOMAIN,
+    LANGUAGE_AUTO,
+    LANGUAGE_ENGLISH_NAMES,
+    LANGUAGE_USE_HOME_ASSISTANT,
     REQUEST_TIMEOUT,
 )
 from .whisper_provider import (
@@ -76,6 +81,28 @@ PROVIDER_SELECTION_SCHEMA = vol.Schema(
 # multiline editor instead of a single line text box.
 PROMPT_SELECTOR = TextSelector(
     TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
+)
+
+# Integration level language override: keep the language passed by the Home
+# Assistant STT pipeline, force automatic detection, or pin a fixed language.
+LANGUAGE_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=[
+            SelectOptionDict(
+                value=LANGUAGE_USE_HOME_ASSISTANT,
+                label="Home Assistant pipeline language",
+            ),
+            SelectOptionDict(
+                value=LANGUAGE_AUTO,
+                label="Automatic (auto-detect)",
+            ),
+            *[
+                SelectOptionDict(value=code, label=name)
+                for code, name in LANGUAGE_ENGLISH_NAMES.items()
+            ],
+        ],
+        mode=SelectSelectorMode.DROPDOWN,
+    )
 )
 
 TEMPERATURE_SCHEMA = vol.All(vol.Coerce(float), vol.Range(min=0, max=1))
@@ -248,6 +275,13 @@ def _options_schema(
             current_model = provider.default_model
         schema[vol.Required(CONF_MODEL, default=current_model)] = vol.In(model_names)
 
+    schema[
+        vol.Optional(
+            CONF_LANGUAGE,
+            default=values.get(CONF_LANGUAGE, DEFAULT_LANGUAGE),
+        )
+    ] = LANGUAGE_SELECTOR
+
     if provider.supports_temperature:
         marker = vol.Required if temperature_required else vol.Optional
         schema[
@@ -289,7 +323,10 @@ def _entry_options(
     provider: WhisperProvider, user_input: dict[str, Any]
 ) -> dict[str, Any]:
     """Keep only options supported by the selected provider."""
-    options: dict[str, Any] = {CONF_MODEL: user_input[CONF_MODEL]}
+    options: dict[str, Any] = {
+        CONF_MODEL: user_input[CONF_MODEL],
+        CONF_LANGUAGE: user_input.get(CONF_LANGUAGE, DEFAULT_LANGUAGE),
+    }
     if provider.supports_temperature:
         options[CONF_TEMPERATURE] = user_input.get(
             CONF_TEMPERATURE, DEFAULT_TEMPERATURE
@@ -554,6 +591,7 @@ class ConfigFlow(ConfigFlow, domain=DOMAIN):
         if provider.custom:
             option_values = dict(entry.options)
             option_values.setdefault(CONF_MODEL, DEFAULT_CUSTOM_MODEL)
+            option_values.setdefault(CONF_LANGUAGE, DEFAULT_LANGUAGE)
             custom_fields: dict[Any, Any] = {
                 vol.Required(
                     CONF_NAME,
@@ -584,6 +622,7 @@ class ConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 CONF_PROMPT: entry.options.get(CONF_PROMPT, DEFAULT_PROMPT),
                 CONF_STREAMING: entry.options.get(CONF_STREAMING, DEFAULT_STREAMING),
+                CONF_LANGUAGE: entry.options.get(CONF_LANGUAGE, DEFAULT_LANGUAGE),
             }
         # Preserve all submitted fields after validation errors, not just the prompt.
         suggested = saved_values | (user_input or {})
