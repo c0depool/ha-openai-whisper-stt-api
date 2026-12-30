@@ -34,15 +34,19 @@ from .client import WhisperTranscriptionClient
 from .const import (
     CONF_BASE_URL,
     CONF_FILE_FIELD,
+    CONF_LANGUAGE,
     CONF_PROMPT,
     CONF_PROVIDER_TYPE,
     CONF_STREAMING,
     CONF_TEMPERATURE,
     DEFAULT_CUSTOM_MODEL,
+    DEFAULT_LANGUAGE,
     DEFAULT_PROMPT,
     DEFAULT_STREAMING,
     DEFAULT_TEMPERATURE,
     DOMAIN,
+    LANGUAGE_AUTO,
+    LANGUAGE_USE_HOME_ASSISTANT,
 )
 from .whisper_provider import (
     ApiStyle,
@@ -204,11 +208,30 @@ async def async_setup_entry(
                 streaming=bool(
                     config_entry.options.get(CONF_STREAMING, DEFAULT_STREAMING)
                 ),
+                language=config_entry.options.get(CONF_LANGUAGE, DEFAULT_LANGUAGE),
                 name=config_entry.data[CONF_NAME],
                 unique_id=config_entry.entry_id,
             )
         ]
     )
+
+
+@callback
+def resolve_effective_language(
+    option: str | None, pipeline_language: str | None
+) -> str | None:
+    """Return the language hint to send for the configured language option.
+
+    ``home_assistant`` keeps the behaviour of using the language passed by the
+    Home Assistant STT pipeline, ``auto`` disables the hint so the API
+    auto-detects the language, and any other value is used as a fixed
+    override.
+    """
+    if option == LANGUAGE_AUTO:
+        return None
+    if not option or option == LANGUAGE_USE_HOME_ASSISTANT:
+        return pipeline_language
+    return option
 
 
 class OpenAIWhisperEntity(SpeechToTextEntity):
@@ -223,6 +246,7 @@ class OpenAIWhisperEntity(SpeechToTextEntity):
         prompt: str,
         model_name: str | None,
         streaming: bool,
+        language: str | None = DEFAULT_LANGUAGE,
         name: str,
         unique_id: str,
     ) -> None:
@@ -232,6 +256,7 @@ class OpenAIWhisperEntity(SpeechToTextEntity):
         self._temperature = temperature
         self._prompt = prompt
         self._streaming = streaming
+        self._language = language or DEFAULT_LANGUAGE
         self._model: WhisperModel = provider.get_model(model_name)
         self._attr_name = name
         self._attr_unique_id = unique_id
@@ -347,7 +372,9 @@ class OpenAIWhisperEntity(SpeechToTextEntity):
         self._async_write_activity_state()
         _LOGGER.debug("Processing audio stream: %s", metadata)
         try:
-            language = self._model.resolve_language(metadata.language)
+            language = self._model.resolve_language(
+                resolve_effective_language(self._language, metadata.language)
+            )
             prompt = resolve_prompt(self.hass, self._prompt)
             text = await self._get_client().transcribe(
                 language=language,
